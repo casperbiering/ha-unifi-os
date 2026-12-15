@@ -12,6 +12,12 @@ __pycache__
 coverage.xml
 .ruff_cache
 
+# Local console credentials and captures. Never commit.
+*.env
+.env
+.env.*
+*.har
+
 # Home Assistant configuration
 config/*
 !config/configuration.yaml

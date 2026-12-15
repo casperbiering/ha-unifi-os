@@ -82,7 +82,10 @@ def mock_unifi_os_requests(
                 f"{url}/api/auth/login",
                 status=login_status,
                 json={"unique_id": "user-id", "username": "username"},
-                headers={"content-type": CONTENT_TYPE_JSON},
+                headers={
+                    "content-type": CONTENT_TYPE_JSON,
+                    "x-csrf-token": "csrf-token",
+                },
             )
         else:
             aioclient_mock.post(

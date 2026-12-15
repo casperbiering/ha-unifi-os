@@ -4,7 +4,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from .const import (
+    APP_INSTALL_IN_PROGRESS,
     FIRMWARE_STATUS_UPDATE_AVAILABLE,
+    INSTALL_STATE_INSTALLED,
     PROGRESS_IN_PROGRESS,
     UPDATE_STATE_NOT_STARTED,
 )
@@ -49,11 +51,17 @@ class UnifiAppInfo:
     update_available: str | None
     release_channel: str
     updatable: bool
+    install_state: str
 
     @property
     def latest_version(self) -> str:
         """Latest available version, or the installed version if none."""
         return self.update_available or self.version
+
+    @property
+    def in_progress(self) -> bool:
+        """Return whether an application install is running."""
+        return self.install_state in APP_INSTALL_IN_PROGRESS
 
 
 @dataclass(frozen=True)
@@ -103,6 +111,7 @@ def parse_system(raw: dict[str, Any]) -> UnifiOsSystem:
             update_available=controller["updateAvailable"],
             release_channel=controller["releaseChannel"],
             updatable=controller["updatable"],
+            install_state=controller.get("installState") or INSTALL_STATE_INSTALLED,
         )
         for controller in raw["apps"]["controllers"]
         if controller["isInstalled"]

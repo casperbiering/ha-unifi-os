@@ -1,4 +1,4 @@
-"""UniFi OS login and GET /api/system."""
+"""UniFi OS login, GET /api/system, and application install."""
 
 import asyncio
 import ssl
@@ -20,7 +20,13 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import aiohttp_client
 
 from .const import LOGGER
-from .errors import AuthenticationRequired, CannotConnect, NotUnifiOs
+from .errors import (
+    AuthenticationRequired,
+    CannotConnect,
+    InstallFailed,
+    InstallForbidden,
+    NotUnifiOs,
+)
 
 
 async def async_get_controller(
@@ -103,3 +109,45 @@ async def _request_system(api: aiounifi.Controller) -> dict[str, Any]:
             return await response.json()
     except (TimeoutError, OSError, ClientError) as err:
         raise CannotConnect from err
+
+
+async def async_install_app(api: aiounifi.Controller, name: str) -> None:
+    """Install an application with POST /api/controllers/{name}/update."""
+    try:
+        await _request_install_app(api, name)
+    except AuthenticationRequired:
+        try:
+            async with asyncio.timeout(10):
+                await api.login()
+        except (aiounifi.AiounifiException, TimeoutError) as err:
+            raise AuthenticationRequired("UniFi OS login failed") from err
+        try:
+            await _request_install_app(api, name)
+        except AuthenticationRequired as err:
+            raise AuthenticationRequired("UniFi OS login failed") from err
+
+
+async def _request_install_app(api: aiounifi.Controller, name: str) -> None:
+    """Perform one empty-body application install POST."""
+    url = f"{api.connectivity.config.url}/api/controllers/{name}/update"
+    try:
+        async with (
+            asyncio.timeout(10),
+            api.connectivity.config.session.post(
+                url,
+                data=b"",
+                ssl=api.connectivity.config.ssl_context,
+                headers=api.connectivity.headers,
+            ) as response,
+        ):
+            if response.status == HTTPStatus.UNAUTHORIZED:
+                raise AuthenticationRequired
+            if response.status == HTTPStatus.FORBIDDEN:
+                raise InstallForbidden(
+                    "UniFi account cannot install application updates"
+                )
+            if HTTPStatus.OK <= response.status < HTTPStatus.BAD_REQUEST:
+                return
+            raise InstallFailed("Unable to install the UniFi application")
+    except (TimeoutError, OSError, ClientError) as err:
+        raise CannotConnect("Unable to reach UniFi OS") from err
