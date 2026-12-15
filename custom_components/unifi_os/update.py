@@ -1,8 +1,12 @@
-"""Status-only update entities for UniFi OS and installed applications."""
+"""Update entities for UniFi OS and installed applications."""
 
-from typing import override
+from typing import Any, override
 
-from homeassistant.components.update import UpdateDeviceClass, UpdateEntity
+from homeassistant.components.update import (
+    UpdateDeviceClass,
+    UpdateEntity,
+    UpdateEntityFeature,
+)
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
@@ -139,6 +143,32 @@ class UnifiAppUpdateEntity(CoordinatorEntity[UnifiOsCoordinator], UpdateEntity):
         if (app := self._app) is None:
             return None
         return app.latest_version
+
+    @property
+    @override
+    def supported_features(self) -> UpdateEntityFeature:
+        """Return install support for an updatable application."""
+        if (app := self._app) is None:
+            return UpdateEntityFeature(0)
+        features = UpdateEntityFeature.PROGRESS
+        if app.updatable:
+            features |= UpdateEntityFeature.INSTALL
+        return features
+
+    @property
+    @override
+    def in_progress(self) -> bool:
+        """Return whether an application install is running."""
+        if (app := self._app) is None:
+            return False
+        return app.in_progress
+
+    @override
+    async def async_install(
+        self, version: str | None, backup: bool, **kwargs: Any
+    ) -> None:
+        """Install the offered application version."""
+        await self.coordinator.async_install_app(self._app_name)
 
     @property
     @override
