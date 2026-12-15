@@ -11,6 +11,8 @@ DOMAIN = "unifi_os"
 PLATFORMS = [Platform.UPDATE]
 
 SCAN_INTERVAL = timedelta(minutes=30)
+INSTALL_SCAN_INTERVAL = timedelta(seconds=30)
+INSTALL_POLL_GRACE = timedelta(minutes=5)
 
 DEFAULT_PORT = 443
 DEFAULT_VERIFY_SSL = False
@@ -28,6 +30,8 @@ APP_TITLES = {
 
 FIRMWARE_STATUS_UPDATE_AVAILABLE = "updateAvailable"
 UPDATE_STATE_NOT_STARTED = "NOT_STARTED"
+INSTALL_STATE_INSTALLED = "installed"
+APP_INSTALL_IN_PROGRESS = frozenset({"updatePending", "updating"})
 PROGRESS_IN_PROGRESS = frozenset(
     {"downloading", "download", "installing", "updating", "in_progress"}
 )

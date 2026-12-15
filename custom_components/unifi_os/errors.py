@@ -17,3 +17,11 @@ class CannotConnect(UnifiOsError):
 
 class NotUnifiOs(UnifiOsError):
     """Host is not a UniFi OS console."""
+
+
+class InstallForbidden(UnifiOsError):
+    """UniFi account cannot install application updates."""
+
+
+class InstallFailed(UnifiOsError):
+    """UniFi OS rejected an application install."""
