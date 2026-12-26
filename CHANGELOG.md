@@ -2,6 +2,44 @@
 
 <!-- version list -->
 
+## v0.1.1-feat-application-install.1 (2026-12-26)
+
+### Chores
+
+- **deps**: Bump ruff ([#16](https://github.com/casperbiering/ha-unifi-os/pull/16),
+  [`40a7eb7`](https://github.com/casperbiering/ha-unifi-os/commit/40a7eb73704f3fb46c8eeb20f76838c42ad46fac))
+
+- **deps**: Bump the python-packages group with 2 updates
+  ([#14](https://github.com/casperbiering/ha-unifi-os/pull/14),
+  [`daab508`](https://github.com/casperbiering/ha-unifi-os/commit/daab50897b3b8b32700cffb39a2af24472421e3c))
+
+- **deps**: Update aiounifi requirement from >=97 to >=98
+  ([#18](https://github.com/casperbiering/ha-unifi-os/pull/18),
+  [`305c379`](https://github.com/casperbiering/ha-unifi-os/commit/305c37917f65e2e024b6d73b159f2ac04f29d454))
+
+- **deps**: Update pip requirement from >=26.2.1 to >=26.2.2
+  ([#15](https://github.com/casperbiering/ha-unifi-os/pull/15),
+  [`919cc49`](https://github.com/casperbiering/ha-unifi-os/commit/919cc49e5765b03ab4188dfd3777446e7eb43aac))
+
+- **deps**: Update pip requirement from >=26.2.2 to >=26.3
+  ([#17](https://github.com/casperbiering/ha-unifi-os/pull/17),
+  [`abcb88c`](https://github.com/casperbiering/ha-unifi-os/commit/abcb88c52a23c3332d41ff41a5f6d761bb4c79a9))
+
+### Continuous Integration
+
+- Pin habluetooth so pytest can start ([#24](https://github.com/casperbiering/ha-unifi-os/pull/24),
+  [`b72431c`](https://github.com/casperbiering/ha-unifi-os/commit/b72431c4a5c7941b3f2792f141ca0fe0573b6006))
+
+- Publish pre-releases from non-main branches
+  ([#23](https://github.com/casperbiering/ha-unifi-os/pull/23),
+  [`d124a56`](https://github.com/casperbiering/ha-unifi-os/commit/d124a568380d35f8fc3cdb3f95841eb28b8af405))
+
+### Features
+
+- Install offered application updates
+  ([`d817c6f`](https://github.com/casperbiering/ha-unifi-os/commit/d817c6fc5c06db46341eaccc69ca65890eaf3943))
+
+
 ## v0.1.1 (2026-10-28)
 
 ### Bug Fixes
