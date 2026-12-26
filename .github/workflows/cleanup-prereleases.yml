@@ -1,0 +1,37 @@
+name: Cleanup prereleases
+
+on:
+  pull_request:
+    types: [closed]
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+jobs:
+  cleanup:
+    name: Delete branch pre-releases
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete pre-releases for the closed branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          marker="Pre-release of branch \`${BRANCH}\`."
+          releases="$(mktemp)"
+          gh release list --limit 1000 --json tagName,isPrerelease --jq '.[] | select(.isPrerelease) | .tagName' > "$releases"
+          mapfile -t tags < "$releases"
+          for tag in "${tags[@]}"; do
+            body="$(gh release view "$tag" --json body --jq .body)"
+            first="${body%%$'\n'*}"
+            if [ "$first" = "$marker" ]; then
+              echo "Deleting pre-release $tag"
+              gh release delete "$tag" --yes --cleanup-tag
+            elif [ -z "$first" ] || [[ "$first" != Pre-release\ of\ branch* ]]; then
+              echo "Skipping pre-release $tag: no branch marker"
+            fi
+          done

@@ -32,6 +32,19 @@ jobs:
       - name: Force release branch to workflow sha
         run: git reset --hard ${{ github.sha }}
 
+      - name: Prerelease token
+        id: token
+        if: github.ref_name != 'main'
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          token="$(printf '%s' "$BRANCH" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9-]+/-/g; s/-+/-/g; s/^-//; s/-$//')"
+          if [ -z "$token" ]; then
+            echo "::error::Branch name cannot be used as a prerelease token"
+            exit 1
+          fi
+          echo "token=$token" >> "$GITHUB_OUTPUT"
+
       - name: Python Semantic Release
         id: release
         uses: python-semantic-release/python-semantic-release@b700dbeb1f431a0fcc30a79f3f0869407fe07278 # v10.7.0
@@ -40,3 +53,17 @@ jobs:
           github_token: ${{ steps.app-token.outputs.token }}
           git_committer_name: github-actions
           git_committer_email: github-actions[bot]@users.noreply.github.com
+          prerelease: ${{ steps.token.outputs.token != '' && 'true' || '' }}
+          prerelease_token: ${{ steps.token.outputs.token }}
+          force: ${{ steps.token.outputs.token != '' && 'prerelease' || '' }}
+
+      - name: Record branch on the pre-release
+        if: steps.release.outputs.released == 'true' && steps.release.outputs.is_prerelease == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          BRANCH: ${{ github.ref_name }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          marker="Pre-release of branch \`${BRANCH}\`."
+          body="$(gh release view "$TAG" --json body --jq .body)"
+          printf '%s\n\n%s\n' "$marker" "$body" | gh release edit "$TAG" --notes-file -
