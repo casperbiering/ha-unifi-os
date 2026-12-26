@@ -6,5 +6,10 @@ tag_format = "{version}"
 version_variables = ["custom_components/unifi_os/manifest.json:version"]
 
 [tool.semantic_release.branches.main]
-match = "(main)"
+match = "^main$"
 prerelease = false
+
+[tool.semantic_release.branches.alpha]
+match = ".+"
+prerelease = true
+prerelease_token = "alpha"

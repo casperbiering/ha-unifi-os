@@ -29,9 +29,9 @@ Do not copy [scaarup/aula](https://github.com/scaarup/aula) (zip_release, black,
 
 ## Commits and releases
 
-Use Conventional Commits. Actions → **Release** → Run workflow.
+Use Conventional Commits. Actions → **Release** → Run workflow. Select `main` for a stable release. Any other branch publishes a pre-release of the current version with a sanitized branch name (`feat/application-install` → `0.1.1-feat-application-install.1`). Each run on that branch publishes the next pre-release, regardless of commit messages. The version commit is pushed to that branch. HACS does not offer that version as an automatic update; enable **Show beta versions** and pick the tag. Closing the pull request deletes that branch’s pre-releases and tags.
 
-Release authenticates as the GitHub App whose ID is `vars.RELEASE_APP_ID`. That App must stay on the `main` ruleset bypass list so python-semantic-release can push the version commit and tag. `GITHUB_TOKEN` cannot bypass.
+Release authenticates as the GitHub App whose ID is `vars.RELEASE_APP_ID`. That App must stay on the `main` ruleset bypass list so python-semantic-release can push the version commit and tag. `GITHUB_TOKEN` cannot bypass. Pre-release cleanup uses `GITHUB_TOKEN`; deleting a release and tag does not push to `main`.
 
 - `feat:` minor, `fix:` / `perf:` patch, `BREAKING CHANGE:` or `type!:` major
 - `chore:`, `docs:`, `ci:`, `refactor:`, `test:`, `style:` do not bump; they are included in the next feat/fix/breaking changelog

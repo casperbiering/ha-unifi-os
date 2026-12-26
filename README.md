@@ -31,12 +31,14 @@ The integration logs in with [aiounifi](https://github.com/Kane610/aiounifi), th
 
 ## Releases
 
-GitHub Releases are the versions HACS offers. Maintainers run **Actions → Release → Run workflow**. Version bumps follow [Conventional Commits](https://www.conventionalcommits.org/):
+GitHub Releases are the versions HACS offers. Maintainers run **Actions → Release → Run workflow**. Select `main` for a stable release, or any other branch for a pre-release. Version bumps follow [Conventional Commits](https://www.conventionalcommits.org/):
 
 - `feat:` minor
 - `fix:` patch
 - `BREAKING CHANGE:` / `feat!:` major
 - `chore:`, `docs:`, `ci:` do not bump; they appear in the next feat/fix/breaking notes
+
+A pre-release is tagged with the current version and the branch name, for example `0.1.1-feat-application-install.1`. Each Release run on that branch publishes the next pre-release, such as `.2`, regardless of commit messages. The workflow pushes that version commit to the branch, so pull before merging. HACS does not offer this version as an automatic update, because it sorts below the current stable release. Open **UniFi OS** in HACS, enable **Show beta versions**, and pick the pre-release tag. Closing the pull request deletes that branch’s pre-releases and tags.
 
 ## Development
 
