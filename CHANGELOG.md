@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.1.1-feat-application-install.2 (2026-12-27)
+
+### Bug Fixes
+
+- Report UniFi application update progress
+  ([`19f5cae`](https://github.com/casperbiering/ha-unifi-os/commit/19f5cae877adf8d3a4fcda10c42e4a87045eff43))
+
+
 ## v0.1.1-feat-application-install.1 (2026-12-26)
 
 ### Chores
