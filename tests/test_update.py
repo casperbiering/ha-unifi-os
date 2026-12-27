@@ -16,6 +16,7 @@ from homeassistant.components.update import (
 from homeassistant.components.update import (
     DOMAIN as UPDATE_DOMAIN,
 )
+from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
@@ -413,7 +414,7 @@ async def test_install_login_timeout(
     mock_unifi_os_requests: Callable[..., None],
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
-    """Test a timed-out retry login becomes an authentication error."""
+    """Test a timed-out retry login starts reauthentication."""
     aioclient_mock.clear_requests()
     aioclient_mock.post(
         f"https://{DEFAULT_HOST}:{DEFAULT_PORT}/api/auth/login",
@@ -429,7 +430,10 @@ async def test_install_login_timeout(
             {"entity_id": NETWORK_ENTITY},
             blocking=True,
         )
+    await hass.async_block_till_done()
 
+    reauth_flows = list(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+    assert len(reauth_flows) == 1
     assert mock_config_entry.runtime_data.update_interval == timedelta(minutes=30)
 
 
