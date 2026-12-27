@@ -163,6 +163,14 @@ class UnifiAppUpdateEntity(CoordinatorEntity[UnifiOsCoordinator], UpdateEntity):
             return False
         return app.in_progress
 
+    @property
+    @override
+    def update_percentage(self) -> int | None:
+        """Return UniFi updateProgress while an application install is running."""
+        if (app := self._app) is None or not app.in_progress:
+            return None
+        return app.update_progress
+
     @override
     async def async_install(
         self, version: str | None, backup: bool, **kwargs: Any

@@ -9,6 +9,7 @@ from homeassistant.components.update import (
     ATTR_IN_PROGRESS,
     ATTR_INSTALLED_VERSION,
     ATTR_LATEST_VERSION,
+    ATTR_UPDATE_PERCENTAGE,
     SERVICE_INSTALL,
     UpdateEntityFeature,
 )
@@ -67,6 +68,7 @@ async def test_update_entities(
     assert network_state.attributes[ATTR_LATEST_VERSION] == "10.6.101"
     assert network_state.attributes["release_channel"] == "release"
     assert network_state.attributes[ATTR_IN_PROGRESS] is False
+    assert network_state.attributes[ATTR_UPDATE_PERCENTAGE] is None
     assert network_state.attributes["supported_features"] == (
         UpdateEntityFeature.INSTALL | UpdateEntityFeature.PROGRESS
     )
@@ -237,6 +239,7 @@ async def test_install_application(  # noqa: PLR0917
     network_state = hass.states.get(NETWORK_ENTITY)
     assert network_state is not None
     assert network_state.attributes[ATTR_IN_PROGRESS] is True
+    assert network_state.attributes[ATTR_UPDATE_PERCENTAGE] is None
     assert mock_config_entry.runtime_data.update_interval == timedelta(seconds=30)
 
     settled = {
@@ -494,3 +497,107 @@ async def test_install_grace_survives_other_app(
     assert protect_state is not None
     assert protect_state.attributes[ATTR_IN_PROGRESS] is False
     assert mock_config_entry.runtime_data.update_interval == timedelta(seconds=30)
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_install_reports_update_progress(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_unifi_os_requests: Callable[..., None],
+    aioclient_mock: AiohttpClientMocker,
+    system_payload: dict[str, Any],
+) -> None:
+    """Test an installing application publishes UniFi updateProgress."""
+    progress = 82
+    updating = {
+        **system_payload,
+        "apps": {
+            "controllers": [
+                {
+                    **system_payload["apps"]["controllers"][0],
+                    "installState": "updating",
+                    "updateProgress": progress,
+                },
+                system_payload["apps"]["controllers"][1],
+            ]
+        },
+    }
+    aioclient_mock.clear_requests()
+    mock_unifi_os_requests(system=updating)
+    await mock_config_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    network_state = hass.states.get(NETWORK_ENTITY)
+    assert network_state is not None
+    assert network_state.attributes[ATTR_IN_PROGRESS] is True
+    assert network_state.attributes[ATTR_UPDATE_PERCENTAGE] == progress
+
+    settled = {
+        **updating,
+        "apps": {
+            "controllers": [
+                {
+                    **updating["apps"]["controllers"][0],
+                    "installState": "installed",
+                    "version": "10.6.101",
+                    "updateAvailable": None,
+                    "updateProgress": 100,
+                },
+                updating["apps"]["controllers"][1],
+            ]
+        },
+    }
+    aioclient_mock.clear_requests()
+    mock_unifi_os_requests(system=settled)
+    await mock_config_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    network_state = hass.states.get(NETWORK_ENTITY)
+    assert network_state is not None
+    assert network_state.attributes[ATTR_IN_PROGRESS] is False
+    assert network_state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+
+
+@pytest.mark.parametrize(
+    ("install_state", "update_progress", "expected_percentage"),
+    [
+        ("updatePending", 0, 0),
+        ("updating", 100, 100),
+        ("updating", "82", None),
+        ("updating", 101, None),
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_install_update_progress_edges(  # noqa: PLR0917
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_unifi_os_requests: Callable[..., None],
+    aioclient_mock: AiohttpClientMocker,
+    system_payload: dict[str, Any],
+    install_state: str,
+    update_progress: object,
+    expected_percentage: int | None,
+) -> None:
+    """Test queued, finished, and invalid UniFi updateProgress values."""
+    payload = {
+        **system_payload,
+        "apps": {
+            "controllers": [
+                {
+                    **system_payload["apps"]["controllers"][0],
+                    "installState": install_state,
+                    "updateProgress": update_progress,
+                },
+                system_payload["apps"]["controllers"][1],
+            ]
+        },
+    }
+    aioclient_mock.clear_requests()
+    mock_unifi_os_requests(system=payload)
+    await mock_config_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    network_state = hass.states.get(NETWORK_ENTITY)
+    assert network_state is not None
+    assert network_state.attributes[ATTR_IN_PROGRESS] is True
+    assert network_state.attributes[ATTR_UPDATE_PERCENTAGE] == expected_percentage

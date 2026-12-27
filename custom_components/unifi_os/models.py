@@ -18,6 +18,18 @@ def normalize_version(version: str) -> str:
     return cleaned.split("+", 1)[0]
 
 
+_UPDATE_PROGRESS_MAX = 100
+
+
+def _update_progress(value: object) -> int | None:
+    """Return a UniFi update percentage, or None when it is not 0 to 100."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    if 0 <= value <= _UPDATE_PROGRESS_MAX:
+        return value
+    return None
+
+
 def _os_in_progress(firmware: dict[str, Any]) -> bool:
     """Return whether a UniFi OS update is currently running."""
     update = firmware.get("update") or {}
@@ -52,6 +64,7 @@ class UnifiAppInfo:
     release_channel: str
     updatable: bool
     install_state: str
+    update_progress: int | None
 
     @property
     def latest_version(self) -> str:
@@ -112,6 +125,7 @@ def parse_system(raw: dict[str, Any]) -> UnifiOsSystem:
             release_channel=controller["releaseChannel"],
             updatable=controller["updatable"],
             install_state=controller.get("installState") or INSTALL_STATE_INSTALLED,
+            update_progress=_update_progress(controller.get("updateProgress")),
         )
         for controller in raw["apps"]["controllers"]
         if controller["isInstalled"]
