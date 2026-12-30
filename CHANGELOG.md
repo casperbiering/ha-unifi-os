@@ -2,6 +2,19 @@
 
 <!-- version list -->
 
+## v0.1.1-feat-application-install.3 (2026-12-30)
+
+### Features
+
+- Install offered UniFi OS firmware updates
+  ([`df45b92`](https://github.com/casperbiering/ha-unifi-os/commit/df45b92ede593bd1960514a871739d1ed4bbb9e1))
+
+### Testing
+
+- Assert reauth starts after a timed-out install login
+  ([`4d112a7`](https://github.com/casperbiering/ha-unifi-os/commit/4d112a7408b79a326c921ef4e63d3658816f230d))
+
+
 ## v0.1.1-feat-application-install.2 (2026-12-27)
 
 ### Bug Fixes
