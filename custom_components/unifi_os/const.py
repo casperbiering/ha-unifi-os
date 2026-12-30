@@ -35,3 +35,5 @@ APP_INSTALL_IN_PROGRESS = frozenset({"updatePending", "updating"})
 PROGRESS_IN_PROGRESS = frozenset(
     {"downloading", "download", "installing", "updating", "in_progress"}
 )
+PROGRESS_DOWNLOADING = frozenset({"downloading", "download"})
+PROGRESS_DONE = "done"

@@ -7,6 +7,7 @@ from .const import (
     APP_INSTALL_IN_PROGRESS,
     FIRMWARE_STATUS_UPDATE_AVAILABLE,
     INSTALL_STATE_INSTALLED,
+    PROGRESS_DOWNLOADING,
     PROGRESS_IN_PROGRESS,
     UPDATE_STATE_NOT_STARTED,
 )
@@ -53,6 +54,7 @@ class UnifiOsInfo:
     latest_version: str
     in_progress: bool
     update_progress: int | None
+    progress_state: str | None
 
 
 @dataclass(frozen=True)
@@ -108,6 +110,7 @@ def parse_system(raw: dict[str, Any]) -> UnifiOsSystem:
     )
 
     firmware_progress = firmware.get("progress") or {}
+    progress_state = firmware_progress.get("state")
     os_info = UnifiOsInfo(
         mac=console["mac"],
         name=console["name"],
@@ -117,7 +120,12 @@ def parse_system(raw: dict[str, Any]) -> UnifiOsSystem:
         firmware_status=status,
         latest_version=latest,
         in_progress=_os_in_progress(firmware),
-        update_progress=_update_progress(firmware_progress.get("progress")),
+        update_progress=(
+            _update_progress(firmware_progress.get("progress"))
+            if progress_state in PROGRESS_DOWNLOADING
+            else None
+        ),
+        progress_state=progress_state if isinstance(progress_state, str) else None,
     )
 
     apps = tuple(

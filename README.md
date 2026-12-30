@@ -27,7 +27,7 @@ Requires Home Assistant 2026.6.0 or newer, HACS 2.0.5 or newer, and a UniFi OS c
 - A **Firmware** update entity for UniFi OS. An offered firmware version can be installed from Home Assistant.
 - An update entity for each **installed** application (Network, Protect, Access, and so on). Uninstalled apps are omitted. An updatable application can be installed from Home Assistant.
 
-The integration logs in with [aiounifi](https://github.com/Kane610/aiounifi), then polls `GET /api/system` every 30 minutes. While a firmware or application install is running, it polls every 10 seconds and reports UniFi progress.
+The integration logs in with [aiounifi](https://github.com/Kane610/aiounifi), then polls `GET /api/system` every 30 minutes. While a firmware or application install is running, it polls every 10 seconds. Firmware download progress is shown as a percentage. After the download finishes, the Firmware entity stays in progress without a percentage until the console reports the new version. After a firmware reboot, the last application versions are kept briefly if UniFi reports an older bundled build.
 
 ## Releases
 

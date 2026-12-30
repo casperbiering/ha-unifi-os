@@ -151,6 +151,7 @@ async def test_os_update_available(
     assert os_state.attributes["supported_features"] == (
         UpdateEntityFeature.INSTALL | UpdateEntityFeature.PROGRESS
     )
+    assert os_state.attributes[ATTR_IN_PROGRESS] is False
     assert os_state.attributes[ATTR_UPDATE_PERCENTAGE] is None
 
 
@@ -955,7 +956,8 @@ async def test_install_firmware_keeps_fast_poll_before_console_reports(
     ("progress_state", "update_state", "progress", "expected_percentage"),
     [
         ("downloading", "NOT_STARTED", 0, 0),
-        ("installing", "INSTALLING", 100, 100),
+        ("installing", "INSTALLING", 100, None),
+        ("done", "IN_PROGRESS", 100, None),
         ("downloading", "DOWNLOADING", "41", None),
         ("downloading", "DOWNLOADING", 101, None),
     ],
@@ -1277,3 +1279,167 @@ async def test_firmware_unavailable_after_install_settles(
 
     assert hass.states.get(OS_ENTITY).state == STATE_UNAVAILABLE
     assert hass.states.get(NETWORK_ENTITY).state == STATE_UNAVAILABLE
+
+
+async def test_firmware_download_done_gap_stays_in_progress(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_unifi_os_requests: Callable[..., None],
+    aioclient_mock: AiohttpClientMocker,
+    system_payload: dict[str, Any],
+) -> None:
+    """Test firmware stays in progress after download finishes and before install."""
+    available = await _setup_firmware_update(
+        hass, mock_config_entry, mock_unifi_os_requests, system_payload
+    )
+    downloading = {
+        **available,
+        "firmware": {
+            **available["firmware"],
+            "progress": {"progress": 95, "state": "downloading"},
+            "update": {"state": "NOT_STARTED"},
+        },
+    }
+    aioclient_mock.clear_requests()
+    mock_unifi_os_requests(system=downloading)
+    await mock_config_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    downloaded = {
+        **available,
+        "firmware": {
+            **available["firmware"],
+            "progress": {"progress": 100, "state": "done"},
+            "update": {"state": "NOT_STARTED"},
+        },
+    }
+    aioclient_mock.clear_requests()
+    mock_unifi_os_requests(system=downloaded)
+    await mock_config_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    os_state = hass.states.get(OS_ENTITY)
+    assert os_state is not None
+    assert os_state.attributes[ATTR_IN_PROGRESS] is True
+    assert os_state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert os_state.attributes[ATTR_INSTALLED_VERSION] == "5.1.31"
+    assert mock_config_entry.runtime_data.update_interval == timedelta(seconds=10)
+
+    installing = {
+        **available,
+        "firmware": {
+            **available["firmware"],
+            "progress": {"progress": 100, "state": "done"},
+            "update": {"state": "IN_PROGRESS"},
+        },
+    }
+    aioclient_mock.clear_requests()
+    mock_unifi_os_requests(system=installing)
+    await mock_config_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    os_state = hass.states.get(OS_ENTITY)
+    assert os_state is not None
+    assert os_state.attributes[ATTR_IN_PROGRESS] is True
+    assert os_state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert mock_config_entry.runtime_data.update_interval == timedelta(seconds=10)
+
+
+async def test_firmware_reboot_keeps_previous_app_version(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_unifi_os_requests: Callable[..., None],
+    aioclient_mock: AiohttpClientMocker,
+    system_payload: dict[str, Any],
+) -> None:
+    """Test a firmware reboot keeps the last app version until UniFi recovers it."""
+    available = await _setup_firmware_update(
+        hass, mock_config_entry, mock_unifi_os_requests, system_payload
+    )
+    updating = {
+        **available,
+        "firmware": {
+            **available["firmware"],
+            "progress": {"progress": 41, "state": "downloading"},
+            "update": {"state": "IN_PROGRESS"},
+        },
+    }
+    aioclient_mock.clear_requests()
+    mock_unifi_os_requests(system=updating)
+    await mock_config_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    bundled_network = "10.4.0"
+    settled = {
+        **available,
+        "devices": {
+            "unifiOS": [
+                {
+                    **available["devices"]["unifiOS"][0],
+                    "firmware": "5.2.0",
+                    "firmwareStatus": "upToDate",
+                }
+            ]
+        },
+        "firmware": {
+            **available["firmware"],
+            "progress": {"progress": 100, "state": "done"},
+            "update": {"state": "NOT_STARTED"},
+        },
+        "apps": {
+            "controllers": [
+                {
+                    **available["apps"]["controllers"][0],
+                    "version": bundled_network,
+                    "updateAvailable": None,
+                },
+                available["apps"]["controllers"][1],
+            ]
+        },
+    }
+    aioclient_mock.clear_requests()
+    mock_unifi_os_requests(system=settled)
+    await mock_config_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    os_state = hass.states.get(OS_ENTITY)
+    network_state = hass.states.get(NETWORK_ENTITY)
+    assert os_state is not None
+    assert network_state is not None
+    assert os_state.attributes[ATTR_INSTALLED_VERSION] == "5.2.0"
+    assert os_state.attributes[ATTR_IN_PROGRESS] is False
+    assert network_state.attributes[ATTR_INSTALLED_VERSION] == "10.5.67"
+    assert mock_config_entry.runtime_data.update_interval == timedelta(seconds=10)
+
+    aioclient_mock.clear_requests()
+    mock_unifi_os_requests(system=settled, system_status=500)
+    await mock_config_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    network_state = hass.states.get(NETWORK_ENTITY)
+    assert network_state is not None
+    assert network_state.state != STATE_UNAVAILABLE
+    assert network_state.attributes[ATTR_INSTALLED_VERSION] == "10.5.67"
+
+    recovered = {
+        **settled,
+        "apps": {
+            "controllers": [
+                {
+                    **settled["apps"]["controllers"][0],
+                    "version": "10.5.67",
+                    "updateAvailable": "10.6.101",
+                },
+                settled["apps"]["controllers"][1],
+            ]
+        },
+    }
+    aioclient_mock.clear_requests()
+    mock_unifi_os_requests(system=recovered)
+    await mock_config_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    network_state = hass.states.get(NETWORK_ENTITY)
+    assert network_state is not None
+    assert network_state.attributes[ATTR_INSTALLED_VERSION] == "10.5.67"
+    assert mock_config_entry.runtime_data.update_interval == timedelta(minutes=30)
