@@ -11,7 +11,7 @@ DOMAIN = "unifi_os"
 PLATFORMS = [Platform.UPDATE]
 
 SCAN_INTERVAL = timedelta(minutes=30)
-INSTALL_SCAN_INTERVAL = timedelta(seconds=30)
+INSTALL_SCAN_INTERVAL = timedelta(seconds=10)
 INSTALL_POLL_GRACE = timedelta(minutes=5)
 
 DEFAULT_PORT = 443

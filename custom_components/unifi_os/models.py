@@ -52,6 +52,7 @@ class UnifiOsInfo:
     firmware_status: str
     latest_version: str
     in_progress: bool
+    update_progress: int | None
 
 
 @dataclass(frozen=True)
@@ -106,6 +107,7 @@ def parse_system(raw: dict[str, Any]) -> UnifiOsSystem:
         else installed
     )
 
+    firmware_progress = firmware.get("progress") or {}
     os_info = UnifiOsInfo(
         mac=console["mac"],
         name=console["name"],
@@ -115,6 +117,7 @@ def parse_system(raw: dict[str, Any]) -> UnifiOsSystem:
         firmware_status=status,
         latest_version=latest,
         in_progress=_os_in_progress(firmware),
+        update_progress=_update_progress(firmware_progress.get("progress")),
     )
 
     apps = tuple(

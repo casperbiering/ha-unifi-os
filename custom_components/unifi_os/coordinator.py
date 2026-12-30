@@ -1,5 +1,6 @@
 """Data update coordinator for UniFi OS."""
 
+from dataclasses import replace
 from datetime import datetime
 
 import aiounifi
@@ -12,6 +13,7 @@ from homeassistant.util import dt as dt_util
 
 from .api import async_get_system
 from .api import async_install_app as request_app_install
+from .api import async_install_firmware as request_firmware_install
 from .const import (
     DEFAULT_PORT,
     DOMAIN,
@@ -47,6 +49,7 @@ class UnifiOsCoordinator(DataUpdateCoordinator[UnifiOsSystem]):
         )
         self.api = api
         self._fast_until: dict[str, datetime] = {}
+        self._firmware_fast_until: datetime | None = None
 
     @property
     def configuration_url(self) -> str:
@@ -64,6 +67,8 @@ class UnifiOsCoordinator(DataUpdateCoordinator[UnifiOsSystem]):
         except AuthenticationRequired as err:
             raise ConfigEntryAuthFailed from err
         except CannotConnect as err:
+            if (system := self._firmware_busy_snapshot()) is not None:
+                return system
             raise UpdateFailed("Unable to reach UniFi OS") from err
 
         try:
@@ -85,18 +90,59 @@ class UnifiOsCoordinator(DataUpdateCoordinator[UnifiOsSystem]):
         self.update_interval = INSTALL_SCAN_INTERVAL
         await self.async_refresh()
 
+    async def async_install_firmware(self) -> None:
+        """Install UniFi OS firmware, then poll quickly while it is in progress."""
+        try:
+            await request_firmware_install(self.api)
+        except AuthenticationRequired:
+            self.config_entry.async_start_reauth(self.hass)
+            raise
+        self._firmware_fast_until = dt_util.utcnow() + INSTALL_POLL_GRACE
+        self.update_interval = INSTALL_SCAN_INTERVAL
+        await self.async_refresh()
+
+    def _firmware_busy_snapshot(self) -> UnifiOsSystem | None:
+        """Keep the last snapshot while a firmware install is underway."""
+        if self.data is None or not self._firmware_watch_active():
+            return None
+        self.update_interval = INSTALL_SCAN_INTERVAL
+        if self.data.os.in_progress:
+            return self.data
+        return UnifiOsSystem(
+            os=replace(self.data.os, in_progress=True, update_progress=None),
+            apps=self.data.apps,
+        )
+
+    def _firmware_watch_active(self) -> bool:
+        """Return whether firmware install polling should survive a failed refresh."""
+        if self.data is not None and self.data.os.in_progress:
+            return True
+        return (
+            self._firmware_fast_until is not None
+            and self._firmware_fast_until > dt_util.utcnow()
+        )
+
     def _set_poll_interval(self, system: UnifiOsSystem) -> None:
         """Poll quickly during an install and briefly after one is accepted."""
         now = dt_util.utcnow()
         for app in system.apps:
             if app.in_progress:
                 self._fast_until.pop(app.name, None)
+        if system.os.in_progress:
+            self._firmware_fast_until = None
         self._fast_until = {
             app_name: deadline
             for app_name, deadline in self._fast_until.items()
             if deadline > now
         }
-        if any(app.in_progress for app in system.apps) or self._fast_until:
+        if self._firmware_fast_until is not None and self._firmware_fast_until <= now:
+            self._firmware_fast_until = None
+        if (
+            system.os.in_progress
+            or any(app.in_progress for app in system.apps)
+            or self._fast_until
+            or self._firmware_fast_until is not None
+        ):
             self.update_interval = INSTALL_SCAN_INTERVAL
             return
         self.update_interval = SCAN_INTERVAL

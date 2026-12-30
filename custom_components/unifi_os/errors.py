@@ -24,4 +24,4 @@ class InstallForbidden(UnifiOsError):
 
 
 class InstallFailed(UnifiOsError):
-    """UniFi OS rejected an application install."""
+    """UniFi OS rejected an update install."""
