@@ -2,9 +2,9 @@
 
 Custom integration that shows **UniFi OS firmware** and **installed application** update status on a UniFi OS console (UDM, Cloud Gateway, and similar).
 
-This is **not** the official [UniFi Network](https://www.home-assistant.io/integrations/unifi/) integration. Keep both: Network still owns clients, device firmware, and site controls. This integration reads Control Plane update state and can install an offered application version.
+This is **not** the official [UniFi Network](https://www.home-assistant.io/integrations/unifi/) integration. Keep both: Network still owns clients, device firmware, and site controls. This integration reads Control Plane update state and can install an offered firmware or application version.
 
-UniFi OS firmware stays status-only. A read-only local user can still show update status when login and `GET /api/system` succeed. Installing an application needs a local user who can install updates.
+A read-only local user can still show update status when login and `GET /api/system` succeed. Installing firmware or an application needs a local user who can install updates.
 
 ## Install with HACS (custom repository)
 
@@ -24,10 +24,10 @@ Requires Home Assistant 2026.6.0 or newer, HACS 2.0.5 or newer, and a UniFi OS c
 ## What you get
 
 - One device for the console. The name is the product (for example `UDM SE`); the model is the SKU (for example `UDMPROSE`).
-- A **Firmware** update entity for UniFi OS. This entity reports status only.
+- A **Firmware** update entity for UniFi OS. An offered firmware version can be installed from Home Assistant.
 - An update entity for each **installed** application (Network, Protect, Access, and so on). Uninstalled apps are omitted. An updatable application can be installed from Home Assistant.
 
-The integration logs in with [aiounifi](https://github.com/Kane610/aiounifi), then polls `GET /api/system` every 30 minutes. While an application install is running, it polls every 30 seconds and reports UniFi `updateProgress`.
+The integration logs in with [aiounifi](https://github.com/Kane610/aiounifi), then polls `GET /api/system` every 30 minutes. While a firmware or application install is running, it polls every 10 seconds and reports UniFi progress.
 
 ## Releases
 

@@ -1,9 +1,10 @@
-"""UniFi OS login, GET /api/system, and application install."""
+"""UniFi OS login, GET /api/system, and update installs."""
 
 import asyncio
 import ssl
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from http import HTTPStatus
+from json import JSONDecodeError
 from typing import Any, Literal
 
 import aiounifi
@@ -27,6 +28,8 @@ from .errors import (
     InstallForbidden,
     NotUnifiOs,
 )
+
+_FIRMWARE_INSTALL_BODY = {"persistFullData": True}
 
 
 async def async_get_controller(
@@ -106,15 +109,34 @@ async def _request_system(api: aiounifi.Controller) -> dict[str, Any]:
                 raise AuthenticationRequired
             if response.status >= HTTPStatus.BAD_REQUEST:
                 raise CannotConnect
-            return await response.json()
+            try:
+                payload = await response.json()
+            except (JSONDecodeError, ValueError) as err:
+                raise CannotConnect from err
+            if not isinstance(payload, dict):
+                raise CannotConnect
+            return payload
     except (TimeoutError, OSError, ClientError) as err:
         raise CannotConnect from err
 
 
 async def async_install_app(api: aiounifi.Controller, name: str) -> None:
     """Install an application with POST /api/controllers/{name}/update."""
+    await _async_install_with_retry(lambda: _request_install_app(api, name), api)
+
+
+async def async_install_firmware(api: aiounifi.Controller) -> None:
+    """Install UniFi OS firmware with POST /api/firmware/update."""
+    await _async_install_with_retry(lambda: _request_install_firmware(api), api)
+
+
+async def _async_install_with_retry(
+    request_install: Callable[[], Awaitable[None]],
+    api: aiounifi.Controller,
+) -> None:
+    """Run one install request, then retry once after a bounded re-login."""
     try:
-        await _request_install_app(api, name)
+        await request_install()
     except AuthenticationRequired:
         try:
             async with asyncio.timeout(10):
@@ -122,7 +144,7 @@ async def async_install_app(api: aiounifi.Controller, name: str) -> None:
         except (aiounifi.AiounifiException, TimeoutError) as err:
             raise AuthenticationRequired("UniFi OS login failed") from err
         try:
-            await _request_install_app(api, name)
+            await request_install()
         except AuthenticationRequired as err:
             raise AuthenticationRequired("UniFi OS login failed") from err
 
@@ -130,12 +152,30 @@ async def async_install_app(api: aiounifi.Controller, name: str) -> None:
 async def _request_install_app(api: aiounifi.Controller, name: str) -> None:
     """Perform one empty-body application install POST."""
     url = f"{api.connectivity.config.url}/api/controllers/{name}/update"
+    await _post_install(api, url, data=b"")
+
+
+async def _request_install_firmware(api: aiounifi.Controller) -> None:
+    """Perform one UniFi OS firmware install POST."""
+    url = f"{api.connectivity.config.url}/api/firmware/update"
+    await _post_install(api, url, json=_FIRMWARE_INSTALL_BODY)
+
+
+async def _post_install(
+    api: aiounifi.Controller,
+    url: str,
+    *,
+    data: bytes | None = None,
+    json: dict[str, bool] | None = None,
+) -> None:
+    """POST one install request on the UniFi OS root."""
     try:
         async with (
             asyncio.timeout(10),
             api.connectivity.config.session.post(
                 url,
-                data=b"",
+                data=data,
+                json=json,
                 ssl=api.connectivity.config.ssl_context,
                 headers=api.connectivity.headers,
             ) as response,
@@ -143,11 +183,9 @@ async def _request_install_app(api: aiounifi.Controller, name: str) -> None:
             if response.status == HTTPStatus.UNAUTHORIZED:
                 raise AuthenticationRequired
             if response.status == HTTPStatus.FORBIDDEN:
-                raise InstallForbidden(
-                    "UniFi account cannot install application updates"
-                )
+                raise InstallForbidden("UniFi account cannot install updates")
             if HTTPStatus.OK <= response.status < HTTPStatus.BAD_REQUEST:
                 return
-            raise InstallFailed("Unable to install the UniFi application")
+            raise InstallFailed("Unable to install the UniFi update")
     except (TimeoutError, OSError, ClientError) as err:
         raise CannotConnect("Unable to reach UniFi OS") from err

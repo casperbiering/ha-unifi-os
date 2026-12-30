@@ -20,8 +20,8 @@ class NotUnifiOs(UnifiOsError):
 
 
 class InstallForbidden(UnifiOsError):
-    """UniFi account cannot install application updates."""
+    """UniFi account cannot install updates."""
 
 
 class InstallFailed(UnifiOsError):
-    """UniFi OS rejected an application install."""
+    """UniFi OS rejected an update install."""

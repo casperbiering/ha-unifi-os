@@ -59,8 +59,9 @@ async def test_update_entities(
     assert os_state.state == STATE_OFF
     assert os_state.attributes[ATTR_INSTALLED_VERSION] == "5.1.31"
     assert os_state.attributes[ATTR_LATEST_VERSION] == "5.1.31"
-    assert os_state.attributes["supported_features"] == UpdateEntityFeature(0)
+    assert os_state.attributes["supported_features"] == UpdateEntityFeature.PROGRESS
     assert os_state.attributes[ATTR_IN_PROGRESS] is False
+    assert os_state.attributes[ATTR_UPDATE_PERCENTAGE] is None
 
     network_state = hass.states.get(NETWORK_ENTITY)
     assert network_state is not None
@@ -147,6 +148,10 @@ async def test_os_update_available(
     assert os_state.state == STATE_ON
     assert os_state.attributes[ATTR_INSTALLED_VERSION] == "5.1.31"
     assert os_state.attributes[ATTR_LATEST_VERSION] == "5.2.0"
+    assert os_state.attributes["supported_features"] == (
+        UpdateEntityFeature.INSTALL | UpdateEntityFeature.PROGRESS
+    )
+    assert os_state.attributes[ATTR_UPDATE_PERCENTAGE] is None
 
 
 async def test_legacy_application_devices_removed(
@@ -241,7 +246,7 @@ async def test_install_application(  # noqa: PLR0917
     assert network_state is not None
     assert network_state.attributes[ATTR_IN_PROGRESS] is True
     assert network_state.attributes[ATTR_UPDATE_PERCENTAGE] is None
-    assert mock_config_entry.runtime_data.update_interval == timedelta(seconds=30)
+    assert mock_config_entry.runtime_data.update_interval == timedelta(seconds=10)
 
     settled = {
         **updating,
@@ -351,7 +356,7 @@ async def test_install_retries_after_unauthorized(
     )
     assert login_after == login_before + 1
     assert len(_install_calls(aioclient_mock)) == (login_after - login_before) + 1
-    assert mock_config_entry.runtime_data.update_interval == timedelta(seconds=30)
+    assert mock_config_entry.runtime_data.update_interval == timedelta(seconds=10)
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -374,7 +379,7 @@ async def test_install_keeps_fast_poll_before_console_reports(
     network_state = hass.states.get(NETWORK_ENTITY)
     assert network_state is not None
     assert network_state.attributes[ATTR_IN_PROGRESS] is False
-    assert mock_config_entry.runtime_data.update_interval == timedelta(seconds=30)
+    assert mock_config_entry.runtime_data.update_interval == timedelta(seconds=10)
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -500,7 +505,7 @@ async def test_install_grace_survives_other_app(
     protect_state = hass.states.get(PROTECT_ENTITY)
     assert protect_state is not None
     assert protect_state.attributes[ATTR_IN_PROGRESS] is False
-    assert mock_config_entry.runtime_data.update_interval == timedelta(seconds=30)
+    assert mock_config_entry.runtime_data.update_interval == timedelta(seconds=10)
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -605,3 +610,568 @@ async def test_install_update_progress_edges(  # noqa: PLR0917
     assert network_state is not None
     assert network_state.attributes[ATTR_IN_PROGRESS] is True
     assert network_state.attributes[ATTR_UPDATE_PERCENTAGE] == expected_percentage
+
+
+def _firmware_url() -> str:
+    """Return the mocked UniFi OS firmware install URL."""
+    return f"https://{DEFAULT_HOST}:{DEFAULT_PORT}/api/firmware/update"
+
+
+def _firmware_calls(aioclient_mock: AiohttpClientMocker) -> list[tuple]:
+    """Return recorded UniFi OS firmware install requests."""
+    return [
+        call
+        for call in aioclient_mock.mock_calls
+        if call[0].lower() == "post"
+        and getattr(call[1], "path", str(call[1])).endswith("/api/firmware/update")
+    ]
+
+
+def _firmware_available(system_payload: dict[str, Any]) -> dict[str, Any]:
+    """Return a system payload that offers a UniFi OS firmware update."""
+    console = {
+        **system_payload["devices"]["unifiOS"][0],
+        "firmwareStatus": "updateAvailable",
+    }
+    return {
+        **system_payload,
+        "devices": {"unifiOS": [console]},
+        "firmware": {
+            **system_payload["firmware"],
+            "latest": {
+                **system_payload["firmware"]["latest"],
+                "version": "v5.2.0+abc123",
+            },
+        },
+    }
+
+
+async def _setup_firmware_update(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_unifi_os_requests: Callable[..., None],
+    system_payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Set up the integration with a UniFi OS firmware update available."""
+    available = _firmware_available(system_payload)
+    mock_unifi_os_requests(system=available)
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    return available
+
+
+async def test_install_firmware(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_unifi_os_requests: Callable[..., None],
+    aioclient_mock: AiohttpClientMocker,
+    system_payload: dict[str, Any],
+) -> None:
+    """Test installing firmware posts persistFullData and follows progress."""
+    available = await _setup_firmware_update(
+        hass, mock_config_entry, mock_unifi_os_requests, system_payload
+    )
+    progress = 41
+    updating = {
+        **available,
+        "firmware": {
+            **available["firmware"],
+            "progress": {"progress": progress, "state": "downloading"},
+            "update": {"state": "DOWNLOADING"},
+        },
+    }
+    aioclient_mock.clear_requests()
+    mock_unifi_os_requests(system=updating)
+    aioclient_mock.post(_firmware_url(), status=200)
+
+    await hass.services.async_call(
+        UPDATE_DOMAIN,
+        SERVICE_INSTALL,
+        {"entity_id": OS_ENTITY},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    firmware_calls = _firmware_calls(aioclient_mock)
+    assert len(firmware_calls) == 1
+    assert firmware_calls[0][2] == {"persistFullData": True}
+    assert firmware_calls[0][3]["x-csrf-token"] == "csrf-token"
+
+    os_state = hass.states.get(OS_ENTITY)
+    assert os_state is not None
+    assert os_state.attributes[ATTR_IN_PROGRESS] is True
+    assert os_state.attributes[ATTR_UPDATE_PERCENTAGE] == progress
+    assert mock_config_entry.runtime_data.update_interval == timedelta(seconds=10)
+
+    settled = {
+        **available,
+        "devices": {
+            "unifiOS": [
+                {
+                    **available["devices"]["unifiOS"][0],
+                    "firmware": "5.2.0",
+                    "firmwareStatus": "upToDate",
+                }
+            ]
+        },
+        "firmware": {
+            **available["firmware"],
+            "progress": {"progress": 100, "state": "done"},
+            "update": {"state": "NOT_STARTED"},
+        },
+    }
+    aioclient_mock.clear_requests()
+    mock_unifi_os_requests(system=settled)
+    await mock_config_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    os_state = hass.states.get(OS_ENTITY)
+    assert os_state is not None
+    assert os_state.attributes[ATTR_IN_PROGRESS] is False
+    assert os_state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert os_state.state == STATE_OFF
+    assert mock_config_entry.runtime_data.update_interval == timedelta(minutes=30)
+
+
+async def test_install_firmware_forbidden(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_unifi_os_requests: Callable[..., None],
+    aioclient_mock: AiohttpClientMocker,
+    system_payload: dict[str, Any],
+) -> None:
+    """Test a forbidden firmware install does not mark the entity in progress."""
+    await _setup_firmware_update(
+        hass, mock_config_entry, mock_unifi_os_requests, system_payload
+    )
+    aioclient_mock.post(_firmware_url(), status=403)
+
+    with pytest.raises(InstallForbidden, match="cannot install"):
+        await hass.services.async_call(
+            UPDATE_DOMAIN,
+            SERVICE_INSTALL,
+            {"entity_id": OS_ENTITY},
+            blocking=True,
+        )
+
+    assert len(_firmware_calls(aioclient_mock)) == 1
+    os_state = hass.states.get(OS_ENTITY)
+    assert os_state is not None
+    assert os_state.attributes[ATTR_IN_PROGRESS] is False
+    assert mock_config_entry.runtime_data.update_interval == timedelta(minutes=30)
+
+
+async def test_install_firmware_login_timeout(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_unifi_os_requests: Callable[..., None],
+    aioclient_mock: AiohttpClientMocker,
+    system_payload: dict[str, Any],
+) -> None:
+    """Test a timed-out firmware retry login starts reauthentication."""
+    await _setup_firmware_update(
+        hass, mock_config_entry, mock_unifi_os_requests, system_payload
+    )
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(
+        f"https://{DEFAULT_HOST}:{DEFAULT_PORT}/api/auth/login",
+        exc=TimeoutError(),
+    )
+    mock_unifi_os_requests(system=_firmware_available(system_payload))
+    aioclient_mock.post(_firmware_url(), status=401)
+
+    with pytest.raises(AuthenticationRequired, match="login failed"):
+        await hass.services.async_call(
+            UPDATE_DOMAIN,
+            SERVICE_INSTALL,
+            {"entity_id": OS_ENTITY},
+            blocking=True,
+        )
+    await hass.async_block_till_done()
+
+    reauth_flows = list(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+    assert len(reauth_flows) == 1
+    assert mock_config_entry.runtime_data.update_interval == timedelta(minutes=30)
+
+
+async def test_firmware_install_survives_reboot_gap(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_unifi_os_requests: Callable[..., None],
+    aioclient_mock: AiohttpClientMocker,
+    system_payload: dict[str, Any],
+) -> None:
+    """Test a failed poll during firmware install keeps the last snapshot."""
+    available = await _setup_firmware_update(
+        hass, mock_config_entry, mock_unifi_os_requests, system_payload
+    )
+    aioclient_mock.post(_firmware_url(), status=200)
+    await hass.services.async_call(
+        UPDATE_DOMAIN,
+        SERVICE_INSTALL,
+        {"entity_id": OS_ENTITY},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    aioclient_mock.clear_requests()
+    mock_unifi_os_requests(system=available, system_status=500)
+    await mock_config_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    os_state = hass.states.get(OS_ENTITY)
+    assert os_state is not None
+    assert os_state.state != STATE_UNAVAILABLE
+    assert os_state.attributes[ATTR_IN_PROGRESS] is True
+    assert os_state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert os_state.attributes[ATTR_INSTALLED_VERSION] == "5.1.31"
+    assert mock_config_entry.runtime_data.update_interval == timedelta(seconds=10)
+
+
+async def test_firmware_install_survives_html_system_response(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_unifi_os_requests: Callable[..., None],
+    aioclient_mock: AiohttpClientMocker,
+    system_payload: dict[str, Any],
+) -> None:
+    """Test an HTML system response during firmware install keeps the snapshot."""
+    await _setup_firmware_update(
+        hass, mock_config_entry, mock_unifi_os_requests, system_payload
+    )
+    aioclient_mock.post(_firmware_url(), status=200)
+    await hass.services.async_call(
+        UPDATE_DOMAIN,
+        SERVICE_INSTALL,
+        {"entity_id": OS_ENTITY},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(
+        f"https://{DEFAULT_HOST}:{DEFAULT_PORT}/api/system",
+        status=200,
+        text="<html>UniFi OS</html>",
+        headers={"content-type": "text/html"},
+    )
+    await mock_config_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    os_state = hass.states.get(OS_ENTITY)
+    assert os_state is not None
+    assert os_state.state != STATE_UNAVAILABLE
+    assert os_state.attributes[ATTR_IN_PROGRESS] is True
+    assert os_state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert mock_config_entry.runtime_data.update_interval == timedelta(seconds=10)
+
+
+async def test_install_firmware_keeps_fast_poll_before_console_reports(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_unifi_os_requests: Callable[..., None],
+    aioclient_mock: AiohttpClientMocker,
+    system_payload: dict[str, Any],
+) -> None:
+    """Test a successful firmware install polls quickly before progress appears."""
+    await _setup_firmware_update(
+        hass, mock_config_entry, mock_unifi_os_requests, system_payload
+    )
+    aioclient_mock.post(_firmware_url(), status=200)
+
+    await hass.services.async_call(
+        UPDATE_DOMAIN,
+        SERVICE_INSTALL,
+        {"entity_id": OS_ENTITY},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    os_state = hass.states.get(OS_ENTITY)
+    assert os_state is not None
+    assert os_state.attributes[ATTR_IN_PROGRESS] is False
+    assert mock_config_entry.runtime_data.update_interval == timedelta(seconds=10)
+
+
+@pytest.mark.parametrize(
+    ("progress_state", "update_state", "progress", "expected_percentage"),
+    [
+        ("downloading", "NOT_STARTED", 0, 0),
+        ("installing", "INSTALLING", 100, 100),
+        ("downloading", "DOWNLOADING", "41", None),
+        ("downloading", "DOWNLOADING", 101, None),
+    ],
+)
+async def test_firmware_update_progress_edges(  # noqa: PLR0917
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_unifi_os_requests: Callable[..., None],
+    aioclient_mock: AiohttpClientMocker,
+    system_payload: dict[str, Any],
+    progress_state: str,
+    update_state: str,
+    progress: object,
+    expected_percentage: int | None,
+) -> None:
+    """Test queued, finished, and invalid UniFi firmware progress values."""
+    available = _firmware_available(system_payload)
+    payload = {
+        **available,
+        "firmware": {
+            **available["firmware"],
+            "progress": {"progress": progress, "state": progress_state},
+            "update": {"state": update_state},
+        },
+    }
+    mock_unifi_os_requests(system=payload)
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    os_state = hass.states.get(OS_ENTITY)
+    assert os_state is not None
+    assert os_state.attributes[ATTR_IN_PROGRESS] is True
+    assert os_state.attributes[ATTR_UPDATE_PERCENTAGE] == expected_percentage
+    assert mock_config_entry.runtime_data.update_interval == timedelta(seconds=10)
+
+
+async def test_install_firmware_rejected(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_unifi_os_requests: Callable[..., None],
+    aioclient_mock: AiohttpClientMocker,
+    system_payload: dict[str, Any],
+) -> None:
+    """Test a failed firmware install does not start fast polling."""
+    await _setup_firmware_update(
+        hass, mock_config_entry, mock_unifi_os_requests, system_payload
+    )
+    aioclient_mock.post(_firmware_url(), status=500)
+
+    with pytest.raises(InstallFailed, match="Unable to install"):
+        await hass.services.async_call(
+            UPDATE_DOMAIN,
+            SERVICE_INSTALL,
+            {"entity_id": OS_ENTITY},
+            blocking=True,
+        )
+
+    assert len(_firmware_calls(aioclient_mock)) == 1
+    os_state = hass.states.get(OS_ENTITY)
+    assert os_state is not None
+    assert os_state.attributes[ATTR_IN_PROGRESS] is False
+    assert mock_config_entry.runtime_data.update_interval == timedelta(minutes=30)
+
+
+async def test_install_firmware_retries_after_unauthorized(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_unifi_os_requests: Callable[..., None],
+    aioclient_mock: AiohttpClientMocker,
+    system_payload: dict[str, Any],
+) -> None:
+    """Test one firmware 401 refreshes the session and retries the install."""
+    await _setup_firmware_update(
+        hass, mock_config_entry, mock_unifi_os_requests, system_payload
+    )
+    login_before = sum(
+        "api/auth/login" in str(call[1]) for call in aioclient_mock.mock_calls
+    )
+    remaining = {"auth": 1}
+
+    async def side_effect(
+        method: str, url: str, data: bytes | dict[str, bool] | None
+    ) -> AiohttpClientMockResponse:
+        status = 401 if remaining["auth"] else 200
+        remaining["auth"] = 0
+        return AiohttpClientMockResponse(method=method, url=url, status=status)
+
+    aioclient_mock.post(_firmware_url(), side_effect=side_effect)
+
+    await hass.services.async_call(
+        UPDATE_DOMAIN,
+        SERVICE_INSTALL,
+        {"entity_id": OS_ENTITY},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    login_after = sum(
+        "api/auth/login" in str(call[1]) for call in aioclient_mock.mock_calls
+    )
+    firmware_calls = _firmware_calls(aioclient_mock)
+    assert login_after == login_before + 1
+    assert len(firmware_calls) == (login_after - login_before) + 1
+    assert firmware_calls[1][2] == {"persistFullData": True}
+    assert mock_config_entry.runtime_data.update_interval == timedelta(seconds=10)
+
+
+async def test_firmware_reboot_gap_keeps_reported_progress(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_unifi_os_requests: Callable[..., None],
+    aioclient_mock: AiohttpClientMocker,
+    system_payload: dict[str, Any],
+) -> None:
+    """Test a failed poll keeps firmware progress already reported by UniFi."""
+    available = await _setup_firmware_update(
+        hass, mock_config_entry, mock_unifi_os_requests, system_payload
+    )
+    progress = 41
+    updating = {
+        **available,
+        "firmware": {
+            **available["firmware"],
+            "progress": {"progress": progress, "state": "downloading"},
+            "update": {"state": "DOWNLOADING"},
+        },
+    }
+    aioclient_mock.clear_requests()
+    mock_unifi_os_requests(system=updating)
+    await mock_config_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    os_state = hass.states.get(OS_ENTITY)
+    assert os_state is not None
+    assert os_state.attributes[ATTR_UPDATE_PERCENTAGE] == progress
+
+    aioclient_mock.clear_requests()
+    mock_unifi_os_requests(system=updating, system_status=500)
+    await mock_config_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    os_state = hass.states.get(OS_ENTITY)
+    assert os_state is not None
+    assert os_state.state != STATE_UNAVAILABLE
+    assert os_state.attributes[ATTR_IN_PROGRESS] is True
+    assert os_state.attributes[ATTR_UPDATE_PERCENTAGE] == progress
+    assert os_state.attributes[ATTR_INSTALLED_VERSION] == "5.1.31"
+    assert mock_config_entry.runtime_data.update_interval == timedelta(seconds=10)
+
+
+async def test_firmware_progress_keeps_fast_poll_after_app_finishes(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_unifi_os_requests: Callable[..., None],
+    aioclient_mock: AiohttpClientMocker,
+    system_payload: dict[str, Any],
+) -> None:
+    """Test firmware progress keeps the fast poll after an application finishes."""
+    available = _firmware_available(system_payload)
+    progress = 41
+    firmware_busy = {
+        **available,
+        "apps": {
+            "controllers": [
+                {
+                    **available["apps"]["controllers"][0],
+                    "installState": "updating",
+                },
+                available["apps"]["controllers"][1],
+            ]
+        },
+        "firmware": {
+            **available["firmware"],
+            "progress": {"progress": progress, "state": "downloading"},
+            "update": {"state": "DOWNLOADING"},
+        },
+    }
+    mock_unifi_os_requests(system=firmware_busy)
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert mock_config_entry.runtime_data.update_interval == timedelta(seconds=10)
+
+    settled_app = {
+        **firmware_busy,
+        "apps": {
+            "controllers": [
+                {
+                    **firmware_busy["apps"]["controllers"][0],
+                    "installState": "installed",
+                    "version": "10.6.101",
+                    "updateAvailable": None,
+                },
+                firmware_busy["apps"]["controllers"][1],
+            ]
+        },
+    }
+    aioclient_mock.clear_requests()
+    mock_unifi_os_requests(system=settled_app)
+    await mock_config_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    os_state = hass.states.get(OS_ENTITY)
+    network_state = hass.states.get(NETWORK_ENTITY)
+    assert os_state is not None
+    assert network_state is not None
+    assert os_state.attributes[ATTR_IN_PROGRESS] is True
+    assert os_state.attributes[ATTR_UPDATE_PERCENTAGE] == progress
+    assert network_state.attributes[ATTR_IN_PROGRESS] is False
+    assert mock_config_entry.runtime_data.update_interval == timedelta(seconds=10)
+
+
+async def test_firmware_unavailable_after_install_settles(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_unifi_os_requests: Callable[..., None],
+    aioclient_mock: AiohttpClientMocker,
+    system_payload: dict[str, Any],
+) -> None:
+    """Test a failed poll goes unavailable after a firmware install finishes."""
+    available = await _setup_firmware_update(
+        hass, mock_config_entry, mock_unifi_os_requests, system_payload
+    )
+    aioclient_mock.post(_firmware_url(), status=200)
+    await hass.services.async_call(
+        UPDATE_DOMAIN,
+        SERVICE_INSTALL,
+        {"entity_id": OS_ENTITY},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    updating = {
+        **available,
+        "firmware": {
+            **available["firmware"],
+            "progress": {"progress": 41, "state": "downloading"},
+            "update": {"state": "DOWNLOADING"},
+        },
+    }
+    aioclient_mock.clear_requests()
+    mock_unifi_os_requests(system=updating)
+    await mock_config_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    settled = {
+        **available,
+        "devices": {
+            "unifiOS": [
+                {
+                    **available["devices"]["unifiOS"][0],
+                    "firmware": "5.2.0",
+                    "firmwareStatus": "upToDate",
+                }
+            ]
+        },
+        "firmware": {
+            **available["firmware"],
+            "progress": {"progress": 100, "state": "done"},
+            "update": {"state": "NOT_STARTED"},
+        },
+    }
+    aioclient_mock.clear_requests()
+    mock_unifi_os_requests(system=settled)
+    await mock_config_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert mock_config_entry.runtime_data.update_interval == timedelta(minutes=30)
+
+    aioclient_mock.clear_requests()
+    mock_unifi_os_requests(system=settled, system_status=500)
+    await mock_config_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    assert hass.states.get(OS_ENTITY).state == STATE_UNAVAILABLE
+    assert hass.states.get(NETWORK_ENTITY).state == STATE_UNAVAILABLE
