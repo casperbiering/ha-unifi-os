@@ -1,6 +1,6 @@
 # Agent notes
 
-Home Assistant custom integration `unifi_os` for UniFi OS console and application **update status**. Not the official core `unifi` (Network) integration. Do not merge them.
+Home Assistant custom integration `unifi_os` for UniFi OS console and application update status, and for installing an offered firmware or application version. Not the official core `unifi` (Network) integration. Do not merge them.
 
 ## HACS / blueprint updates
 
@@ -18,10 +18,10 @@ Do not copy [scaarup/aula](https://github.com/scaarup/aula) (zip_release, black,
 ## Product constraints
 
 - Login with **aiounifi only**, then `GET /api/system` on the OS root. Do not use `api.request()` (it prefixes `/proxy/network`). Do not use the Network websocket `SYSTEM` channel for this integration.
-- Status-only update entities. No INSTALL. Read-only UniFi accounts work if login + GET succeed.
+- Application install is `POST /api/controllers/{name}/update` with an empty body on the OS root, using the same session headers. Firmware install is `POST /api/firmware/update` with `{"persistFullData": true}` on the OS root. Read-only UniFi accounts can poll. Install needs permission to install updates. `GET /api/system` can succeed with a stale CSRF token; install POST then returns 403. Retry login once on install 401 or 403.
 - One console device: **name** = product (`os.model`, e.g. `UDM SE`), **model** = SKU (`os.shortname`). Not the hostname. Config entry title may still be the hostname.
 - Unique ids: OS `unifi_os-{mac}`, apps `unifi_app-{mac}-{name}`. Uninstalled apps get no entity.
-- Poll every 30 minutes.
+- Poll every 30 minutes, and every 10 seconds while an application `installState` is `updatePending` or `updating`, or while a UniFi OS firmware update is running. Firmware download progress is published as a percentage. After download, `firmware.progress.state` can be `done` while `firmware.update.state` is still `NOT_STARTED`; keep the Firmware entity in progress without a percentage until the installed version changes. After a successful install, keep the 10-second poll for 5 minutes if the console has not reported that state yet. During a firmware install, a failed `GET /api/system` keeps the last snapshot and stays in progress. After a firmware reboot, keep the last application versions for 5 minutes if UniFi reports an older bundled build, and keep the 10-second poll while that hold is active.
 - Version lives in `custom_components/unifi_os/manifest.json`. Python Semantic Release stamps it on a manual Release run.
 - Keep `requirements.txt` and `manifest.json` `requirements` in lockstep. Libraries Home Assistant also ships use a minimum (`aiounifi>=…`); exact pins are for packages core does not ship (pytest plugin, ruff).
 - Do not add a local “fake updates” preview overlay.

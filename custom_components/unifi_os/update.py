@@ -1,8 +1,12 @@
-"""Status-only update entities for UniFi OS and installed applications."""
+"""Update entities for UniFi OS and installed applications."""
 
-from typing import override
+from typing import Any, override
 
-from homeassistant.components.update import UpdateDeviceClass, UpdateEntity
+from homeassistant.components.update import (
+    UpdateDeviceClass,
+    UpdateEntity,
+    UpdateEntityFeature,
+)
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
@@ -10,7 +14,12 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import APP_TITLES, ATTR_MANUFACTURER, DOMAIN
+from .const import (
+    APP_TITLES,
+    ATTR_MANUFACTURER,
+    DOMAIN,
+    FIRMWARE_STATUS_UPDATE_AVAILABLE,
+)
 from .coordinator import UnifiOsConfigEntry, UnifiOsCoordinator
 from .models import UnifiAppInfo
 
@@ -90,9 +99,33 @@ class UnifiOsUpdateEntity(CoordinatorEntity[UnifiOsCoordinator], UpdateEntity):
 
     @property
     @override
+    def supported_features(self) -> UpdateEntityFeature:
+        """Return progress support, plus install when UniFi OS offers firmware."""
+        features = UpdateEntityFeature.PROGRESS
+        if self.coordinator.data.os.firmware_status == FIRMWARE_STATUS_UPDATE_AVAILABLE:
+            features |= UpdateEntityFeature.INSTALL
+        return features
+
+    @property
+    @override
     def in_progress(self) -> bool:
         """Return whether a UniFi OS update is running."""
         return self.coordinator.data.os.in_progress
+
+    @property
+    @override
+    def update_percentage(self) -> int | None:
+        """Return UniFi firmware progress while an OS update is running."""
+        if not self.coordinator.data.os.in_progress:
+            return None
+        return self.coordinator.data.os.update_progress
+
+    @override
+    async def async_install(
+        self, version: str | None, backup: bool, **kwargs: Any
+    ) -> None:
+        """Install the offered UniFi OS firmware."""
+        await self.coordinator.async_install_firmware()
 
 
 class UnifiAppUpdateEntity(CoordinatorEntity[UnifiOsCoordinator], UpdateEntity):
@@ -139,6 +172,40 @@ class UnifiAppUpdateEntity(CoordinatorEntity[UnifiOsCoordinator], UpdateEntity):
         if (app := self._app) is None:
             return None
         return app.latest_version
+
+    @property
+    @override
+    def supported_features(self) -> UpdateEntityFeature:
+        """Return install support for an updatable application."""
+        if (app := self._app) is None:
+            return UpdateEntityFeature(0)
+        features = UpdateEntityFeature.PROGRESS
+        if app.updatable:
+            features |= UpdateEntityFeature.INSTALL
+        return features
+
+    @property
+    @override
+    def in_progress(self) -> bool:
+        """Return whether an application install is running."""
+        if (app := self._app) is None:
+            return False
+        return app.in_progress
+
+    @property
+    @override
+    def update_percentage(self) -> int | None:
+        """Return UniFi updateProgress while an application install is running."""
+        if (app := self._app) is None or not app.in_progress:
+            return None
+        return app.update_progress
+
+    @override
+    async def async_install(
+        self, version: str | None, backup: bool, **kwargs: Any
+    ) -> None:
+        """Install the offered application version."""
+        await self.coordinator.async_install_app(self._app_name)
 
     @property
     @override
