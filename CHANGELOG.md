@@ -2,6 +2,27 @@
 
 <!-- version list -->
 
+## v0.1.1-feat-application-install.4 (2027-01-01)
+
+### Bug Fixes
+
+- Keep firmware progress through download and reboot
+  ([`8e1f229`](https://github.com/casperbiering/ha-unifi-os/commit/8e1f22978792d19abf274616687ff311d0c9c188))
+
+- Retry UniFi OS install after a stale 403
+  ([`bff2bfd`](https://github.com/casperbiering/ha-unifi-os/commit/bff2bfd18faadd9cd3df4061de54a6da9bf73c6c))
+
+### Features
+
+- Install offered UniFi OS firmware updates
+  ([`0507119`](https://github.com/casperbiering/ha-unifi-os/commit/05071191964adc851181a0966fbf254eda7d687c))
+
+### Testing
+
+- Assert reauth starts after a timed-out install login
+  ([`4d112a7`](https://github.com/casperbiering/ha-unifi-os/commit/4d112a7408b79a326c921ef4e63d3658816f230d))
+
+
 ## v0.1.1-feat-application-install.3 (2026-12-30)
 
 ### Features
