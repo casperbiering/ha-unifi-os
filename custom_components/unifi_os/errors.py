@@ -20,7 +20,7 @@ class NotUnifiOs(UnifiOsError):
 
 
 class InstallForbidden(UnifiOsError):
-    """UniFi account cannot install application updates."""
+    """UniFi OS rejected an update install with HTTP 403."""
 
 
 class InstallFailed(UnifiOsError):

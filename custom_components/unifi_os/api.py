@@ -115,7 +115,7 @@ async def async_install_app(api: aiounifi.Controller, name: str) -> None:
     """Install an application with POST /api/controllers/{name}/update."""
     try:
         await _request_install_app(api, name)
-    except AuthenticationRequired:
+    except AuthenticationRequired, InstallForbidden:
         try:
             async with asyncio.timeout(10):
                 await api.login()
@@ -125,6 +125,8 @@ async def async_install_app(api: aiounifi.Controller, name: str) -> None:
             await _request_install_app(api, name)
         except AuthenticationRequired as err:
             raise AuthenticationRequired("UniFi OS login failed") from err
+        except InstallForbidden as err:
+            raise InstallForbidden("UniFi OS rejected the update install") from err
 
 
 async def _request_install_app(api: aiounifi.Controller, name: str) -> None:
@@ -140,14 +142,19 @@ async def _request_install_app(api: aiounifi.Controller, name: str) -> None:
                 headers=api.connectivity.headers,
             ) as response,
         ):
+            if HTTPStatus.OK <= response.status < HTTPStatus.BAD_REQUEST:
+                return
+            body = (await response.text())[:200]
+            LOGGER.warning(
+                "UniFi OS install returned %s for %s: %s",
+                response.status,
+                url,
+                body,
+            )
             if response.status == HTTPStatus.UNAUTHORIZED:
                 raise AuthenticationRequired
             if response.status == HTTPStatus.FORBIDDEN:
-                raise InstallForbidden(
-                    "UniFi account cannot install application updates"
-                )
-            if HTTPStatus.OK <= response.status < HTTPStatus.BAD_REQUEST:
-                return
+                raise InstallForbidden("UniFi OS rejected the update install")
             raise InstallFailed("Unable to install the UniFi application")
     except (TimeoutError, OSError, ClientError) as err:
         raise CannotConnect("Unable to reach UniFi OS") from err

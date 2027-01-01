@@ -276,9 +276,12 @@ async def test_install_application_forbidden(
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
     """Test a forbidden install does not mark the entity in progress."""
+    login_before = sum(
+        "api/auth/login" in str(call[1]) for call in aioclient_mock.mock_calls
+    )
     aioclient_mock.post(_install_url(), status=403)
 
-    with pytest.raises(InstallForbidden, match="cannot install"):
+    with pytest.raises(InstallForbidden, match="rejected the update install"):
         await hass.services.async_call(
             UPDATE_DOMAIN,
             SERVICE_INSTALL,
@@ -286,7 +289,11 @@ async def test_install_application_forbidden(
             blocking=True,
         )
 
-    assert len(_install_calls(aioclient_mock)) == 1
+    login_after = sum(
+        "api/auth/login" in str(call[1]) for call in aioclient_mock.mock_calls
+    )
+    assert login_after == login_before + 1
+    assert len(_install_calls(aioclient_mock)) == (login_after - login_before) + 1
     network_state = hass.states.get(NETWORK_ENTITY)
     assert network_state is not None
     assert network_state.attributes[ATTR_IN_PROGRESS] is False
@@ -351,6 +358,46 @@ async def test_install_retries_after_unauthorized(
     )
     assert login_after == login_before + 1
     assert len(_install_calls(aioclient_mock)) == (login_after - login_before) + 1
+    assert mock_config_entry.runtime_data.update_interval == timedelta(seconds=30)
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_install_retries_after_forbidden(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test one 403 refreshes the session and retries the install."""
+    login_before = sum(
+        "api/auth/login" in str(call[1]) for call in aioclient_mock.mock_calls
+    )
+    remaining = {"auth": 1}
+
+    async def side_effect(
+        method: str, url: str, data: bytes | None
+    ) -> AiohttpClientMockResponse:
+        status = 403 if remaining["auth"] else 204
+        remaining["auth"] = 0
+        return AiohttpClientMockResponse(method=method, url=url, status=status)
+
+    aioclient_mock.post(_install_url(), side_effect=side_effect)
+
+    await hass.services.async_call(
+        UPDATE_DOMAIN,
+        SERVICE_INSTALL,
+        {"entity_id": NETWORK_ENTITY},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    login_after = sum(
+        "api/auth/login" in str(call[1]) for call in aioclient_mock.mock_calls
+    )
+    install_calls = _install_calls(aioclient_mock)
+    assert login_after == login_before + 1
+    assert len(install_calls) == (login_after - login_before) + 1
+    assert install_calls[0][3]["x-csrf-token"] == "csrf-token"
+    assert install_calls[1][3]["x-csrf-token"] == "csrf-token"
     assert mock_config_entry.runtime_data.update_interval == timedelta(seconds=30)
 
 
